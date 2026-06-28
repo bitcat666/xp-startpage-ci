@@ -1,0 +1,66 @@
+name: Build XP SP1 + FEATURE_STARTPAGE
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Download XP SP1 source
+      shell: pwsh
+      run: |
+        # Source is expected as a GitHub Release asset
+        # Download from the latest release
+        $repo = "${{ github.repository }}"
+        $token = "${{ secrets.GITHUB_TOKEN }}"
+        $headers = @{ Authorization = "Bearer $token" }
+        $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers $headers
+        
+        $asset = $release.assets | Where-Object { $_.name -like "nt5src*" }
+        if ($asset) {
+            Write-Host "Downloading $($asset.name) ($($asset.size) bytes)..."
+            Invoke-WebRequest -Uri $asset.browser_download_url -Headers $headers -OutFile "nt5src.7z"
+            7z x nt5src.7z -oD:\ -y
+        } else {
+            Write-Host "ERROR: No source release found. Upload nt5src.7z as a release asset."
+            Write-Host "Expected name pattern: nt5src*.7z"
+            exit 1
+        }
+
+    - name: Apply patches
+      shell: cmd
+      run: |
+        REM Copy patched files into source tree
+        copy /Y patches\common.inc D:\NT\shell\common.inc
+        copy /Y patches\pbuild.dat D:\NT\tools\postbuildscripts\pbuild.dat
+
+    - name: Build XP with FEATURE_STARTPAGE
+      shell: cmd
+      working-directory: D:\NT
+      run: build_startpage.bat
+
+    - name: Create ISO
+      shell: cmd
+      working-directory: D:\NT
+      run: make_iso.bat
+
+    - name: Upload ISO
+      uses: actions/upload-artifact@v4
+      with:
+        name: XP-StartPage-ISO
+        path: D:\pro.iso
+
+    - name: Upload build logs
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: build-logs
+        path: |
+          D:\NT\build*.log
+          D:\NT\build*.err
+          D:\binaries.x86fre\build_logs\*
